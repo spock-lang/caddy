@@ -115,28 +115,34 @@ func (up *UsagePool) LoadOrNew(key any, construct Constructor) (value any, loade
 // value that was either loaded or stored, and true if the value already
 // existed and was loaded, false if the value didn't exist and was stored.
 func (up *UsagePool) LoadOrStore(key, val any) (value any, loaded bool) {
-	var upv *usagePoolVal
-	up.Lock()
-	upv, loaded = up.pool[key]
-	if loaded {
-		upv.refs.Add(1)
-		up.Unlock()
-		upv.Lock()
-		if upv.err == nil {
-			value = upv.value
-		} else {
-			upv.value = val
-			upv.err = nil
+	for {
+		var upv *usagePoolVal
+		up.Lock()
+		upv, loaded = up.pool[key]
+		if loaded {
+			upv.refs.Add(1)
+			up.Unlock()
+			upv.RLock()
+			if upv.err == nil {
+				value = upv.value
+				upv.RUnlock()
+				return value, true
+			}
+			upv.RUnlock()
+			upv.refs.Add(-1)
+			up.Lock()
+			if up.pool[key] == upv {
+				delete(up.pool, key)
+			}
+			up.Unlock()
+			continue
 		}
-		upv.Unlock()
-	} else {
 		upv = &usagePoolVal{value: val}
 		upv.refs.Store(1)
 		up.pool[key] = upv
 		up.Unlock()
-		value = val
+		return val, false
 	}
-	return value, loaded
 }
 
 // Range iterates the pool similarly to how sync.Map.Range() does:
